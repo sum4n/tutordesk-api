@@ -11,6 +11,11 @@ import { subjectRouter } from "./subjects/subjects.routes.js";
 import { submissionRouter } from "./submissions/submissions.routes.js";
 
 export const app = express();
+// Render, Netlify, and any reverse proxy forward the real client IP
+// in X-Forwarded-For. Without this, req.ip is the proxy's internal
+// address — every user shares one bucket, and five wrong passwords
+// anywhere lock out the entire system. 1 = trust one hop.
+app.set("trust proxy", 1);
 
 // Middleware
 app.use(helmet());
