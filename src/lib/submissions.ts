@@ -1,4 +1,5 @@
 import type { Submission } from "../generated/prisma/client.js";
+import { resolveFileUrl } from "./storage.js";
 
 // API status is lowercase; DB status is SCREAMING_SNAKE (Option A).
 // Every submission response goes through serializeSubmission, so the
@@ -25,8 +26,12 @@ export function serializeSubmission(s: Submission): SerializedSubmission {
     assignmentId: s.assignmentId,
     studentId: s.studentId,
     status: s.status.toLowerCase() as ApiSubmissionStatus,
-    studentPdfUrl: s.studentPdfUrl,
-    teacherPdfUrl: s.teacherPdfUrl,
+    // resolveFileUrl handles both shapes: legacy rows hold a full URL
+    // and pass through untouched; new rows hold a Cloudinary
+    // public_id and are resolved here. The frontend always receives
+    // a URL it can render.
+    studentPdfUrl: resolveFileUrl(s.studentPdfUrl),
+    teacherPdfUrl: resolveFileUrl(s.teacherPdfUrl),
     grade: s.grade,
     feedback: s.feedback,
     // Explicit ISO conversion: Date objects serialise correctly via

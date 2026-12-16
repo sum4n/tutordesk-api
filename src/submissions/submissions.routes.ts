@@ -11,6 +11,7 @@ import {
   createSubmission,
   updateSubmission,
 } from "./submissions.controller.js";
+import { uploadPdfFile } from "../middleware/uploadPdf.js";
 
 export const submissionRouter = Router();
 
@@ -18,10 +19,15 @@ export const submissionRouter = Router();
 submissionRouter.get("/", authenticate, listSubmissions);
 
 // POST is student-only — teachers do not submit work.
+// uploadPdfFile BEFORE validateBody: multer populates req.body and
+// req.file, and Zod validates what multer produced. Without this
+// order, a multipart request reaches validateBody with an empty
+// req.body and fails on every required field.
 submissionRouter.post(
   "/",
   authenticate,
   requireRole("STUDENT"),
+  uploadPdfFile,
   validateBody(createSubmissionSchema),
   createSubmission,
 );

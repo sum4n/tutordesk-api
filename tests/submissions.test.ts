@@ -6,6 +6,39 @@ import { prisma } from "../src/lib/prisma.js";
 import { signToken } from "../src/lib/jwt.js";
 import { clearDatabase, getTeacherToken } from "./helpers.js";
 
+import { vi } from "vitest";
+
+vi.mock("../src/lib/storage.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/lib/storage.js")>(
+    "../src/lib/storage.js",
+  );
+  return {
+    ...actual,
+    uploadPdf: vi.fn(async () => ({
+      publicId: "tutordesk/submissions/test-id",
+    })),
+    deletePdf: vi.fn(async () => undefined),
+  };
+});
+
+vi.mock("../src/lib/storage.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/lib/storage.js")>(
+    "../src/lib/storage.js",
+  );
+  return {
+    ...actual,
+    uploadPdf: vi.fn(async () => ({
+      publicId: "tutordesk/submissions/test-id",
+    })),
+    deletePdf: vi.fn(async () => undefined),
+    resolveFileUrl: vi.fn((value: string | null) => {
+      if (!value) return null;
+      if (/^https?:\/\//i.test(value)) return value;
+      return `https://res.cloudinary.test/${value}`;
+    }),
+  };
+});
+
 beforeEach(async () => {
   await clearDatabase();
 });
@@ -73,13 +106,16 @@ describe("POST /submissions", () => {
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({ assignmentId: assignment.id, studentPdfUrl: "work.pdf" });
+      .send({
+        assignmentId: assignment.id,
+        studentPdfUrl: "https://example.com/work.pdf",
+      });
 
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       assignmentId: assignment.id,
       studentId: student.id,
-      studentPdfUrl: "work.pdf",
+      studentPdfUrl: "https://example.com/work.pdf",
       status: "submitted",
       grade: null,
       teacherPdfUrl: null,
@@ -186,6 +222,71 @@ describe("POST /submissions", () => {
       .send({ assignmentId: other.assignment.id, studentPdfUrl: "x.pdf" });
 
     expect(res.status).toBe(403);
+  });
+
+  it("accepts a multipart PDF upload and stores a public_id", async () => {
+    const { assignment, studentToken } = await makeScene();
+
+    const res = await request(app)
+      .post("/submissions")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 fake pdf"), {
+        filename: "submission.pdf",
+        contentType: "application/pdf",
+      });
+
+    expect(res.status).toBe(201);
+    // Response is a resolved URL, not the raw public_id.
+    expect(res.body.studentPdfUrl).toMatch(/^https:\/\//);
+    // The DB stores the public_id, not the URL.
+    const row = await prisma.submission.findFirst();
+    expect(row?.studentPdfUrl).toBe("tutordesk/submissions/test-id");
+  });
+
+  it("rejects a non-PDF upload with 400", async () => {
+    const { assignment, studentToken } = await makeScene();
+
+    const res = await request(app)
+      .post("/submissions")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("not a pdf"), {
+        filename: "submission.txt",
+        contentType: "text/plain",
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Only PDF files are accepted");
+  });
+
+  it("rejects a request with neither URL nor file with 400", async () => {
+    const { assignment, studentToken } = await makeScene();
+
+    const res = await request(app)
+      .post("/submissions")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ assignmentId: assignment.id });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Provide a PDF URL or upload a file");
+  });
+
+  it("still accepts a pasted URL, and stores it verbatim", async () => {
+    const { assignment, studentToken } = await makeScene();
+
+    const res = await request(app)
+      .post("/submissions")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({
+        assignmentId: assignment.id,
+        studentPdfUrl: "https://drive.google.com/file/d/abc",
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.studentPdfUrl).toBe("https://drive.google.com/file/d/abc");
+    const row = await prisma.submission.findFirst();
+    expect(row?.studentPdfUrl).toBe("https://drive.google.com/file/d/abc");
   });
 });
 

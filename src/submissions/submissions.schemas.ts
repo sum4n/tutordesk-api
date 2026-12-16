@@ -6,7 +6,9 @@ import { z } from "zod";
 // let a student self-grade by opening devtools.
 export const createSubmissionSchema = z.strictObject({
   assignmentId: z.string().min(1, "Assignment is required"),
-  studentPdfUrl: z.string().trim().min(1, "Submission file is required"),
+  // Optional: the client may send this as a pasted URL, or upload a
+  // file instead. The controller enforces exactly-one-of-the-two.
+  studentPdfUrl: z.string().trim().min(1).optional(),
 });
 
 // Discriminated union on `status`. A teacher either grades or returns;

@@ -6,6 +6,7 @@ import type {
   CreateSubmissionInput,
   UpdateSubmissionInput,
 } from "./submissions.schemas.js";
+import { uploadPdf } from "../lib/storage.js";
 
 export const listSubmissions: RequestHandler = async (req, res) => {
   if (!req.user) throw new AppError("Unauthorized", 401);
@@ -52,9 +53,15 @@ export const createSubmission: RequestHandler = async (req, res) => {
 
   const { assignmentId, studentPdfUrl } = req.body as CreateSubmissionInput;
 
-  // Read class/batch from the DB, not the JWT — the teacher can
-  // reassign a student at any time, and a cached token would keep
-  // the old values until it expired.
+  // Exactly one source: pasted URL or uploaded file. Both would be
+  // ambiguous (which wins?), neither is a missing required field.
+  if (!studentPdfUrl && !req.file) {
+    throw new AppError("Provide a PDF URL or upload a file", 400);
+  }
+  if (studentPdfUrl && req.file) {
+    throw new AppError("Provide either a PDF URL or a file, not both", 400);
+  }
+
   const student = await prisma.user.findUnique({
     where: { id: req.user.id },
     select: { classId: true, batchId: true },
@@ -68,8 +75,6 @@ export const createSubmission: RequestHandler = async (req, res) => {
   });
   if (!assignment) throw new AppError("Assignment not found", 404);
 
-  // Mirror the visibility rule from listAssignments. A student must
-  // not be able to submit to an assignment they cannot see.
   if (assignment.classId !== student.classId) {
     throw new AppError("Assignment not available to your class", 403);
   }
@@ -77,8 +82,6 @@ export const createSubmission: RequestHandler = async (req, res) => {
     throw new AppError("Assignment not available to your batch", 403);
   }
 
-  // Reject double-submission. A new row is allowed only if there is
-  // no prior submission, or the most recent one was RETURNED.
   const latest = await prisma.submission.findFirst({
     where: { assignmentId, studentId: req.user.id },
     orderBy: { submittedAt: "desc" },
@@ -87,12 +90,24 @@ export const createSubmission: RequestHandler = async (req, res) => {
     throw new AppError("You have already submitted this assignment", 409);
   }
 
+  // Upload before the DB write. If Cloudinary fails, no row is created
+  // and the student retries — a cleaner failure than a row pointing at
+  // a missing file.
+  let storedStudentPdf: string;
+  if (req.file) {
+    const uploaded = await uploadPdf(req.file.buffer, "tutordesk/submissions");
+    storedStudentPdf = uploaded.publicId;
+  } else {
+    // Pasted URL — stored verbatim, treated as external by
+    // resolveFileUrl.
+    storedStudentPdf = studentPdfUrl!;
+  }
+
   const created = await prisma.submission.create({
     data: {
       assignmentId,
       studentId: req.user.id,
-      studentPdfUrl,
-      // Server-forced. A student opening devtools cannot set any of these.
+      studentPdfUrl: storedStudentPdf,
       status: "SUBMITTED",
       submittedAt: new Date(),
       grade: null,
