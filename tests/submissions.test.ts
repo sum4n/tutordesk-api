@@ -106,21 +106,22 @@ describe("POST /submissions", () => {
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({
-        assignmentId: assignment.id,
-        studentPdfUrl: "https://example.com/work.pdf",
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 fake pdf"), {
+        filename: "work.pdf",
+        contentType: "application/pdf",
       });
 
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       assignmentId: assignment.id,
       studentId: student.id,
-      studentPdfUrl: "https://example.com/work.pdf",
       status: "submitted",
       grade: null,
       teacherPdfUrl: null,
       gradedAt: null,
     });
+    expect(res.body.studentPdfUrl).toMatch(/^https:\/\//);
   });
 
   it("rejects a client-supplied grade with 400", async () => {
@@ -129,14 +130,8 @@ describe("POST /submissions", () => {
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({
-        assignmentId: assignment.id,
-        studentPdfUrl: "work.pdf",
-        grade: "A+",
-        status: "graded",
-      });
+      .send({ assignmentId: assignment.id, grade: "A+", status: "graded" });
 
-    // strictObject rejects both unknown keys.
     expect(res.status).toBe(400);
     const details = JSON.stringify(res.body.details);
     expect(details).toContain("grade");
@@ -149,12 +144,20 @@ describe("POST /submissions", () => {
     await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({ assignmentId: assignment.id, studentPdfUrl: "first.pdf" });
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 first"), {
+        filename: "first.pdf",
+        contentType: "application/pdf",
+      });
 
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({ assignmentId: assignment.id, studentPdfUrl: "second.pdf" });
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 second"), {
+        filename: "second.pdf",
+        contentType: "application/pdf",
+      });
 
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("You have already submitted this assignment");
@@ -167,7 +170,11 @@ describe("POST /submissions", () => {
     const first = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({ assignmentId: assignment.id, studentPdfUrl: "first.pdf" });
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 first"), {
+        filename: "first.pdf",
+        contentType: "application/pdf",
+      });
 
     await request(app)
       .patch(`/submissions/${first.body.id}`)
@@ -177,12 +184,13 @@ describe("POST /submissions", () => {
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({ assignmentId: assignment.id, studentPdfUrl: "second.pdf" });
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 second"), {
+        filename: "second.pdf",
+        contentType: "application/pdf",
+      });
 
     expect(res.status).toBe(201);
-
-    // History preserved: two rows exist. This is the whole point of
-    // POST-create-instead-of-PATCH on resubmit.
     expect(await prisma.submission.count()).toBe(2);
   });
 
@@ -207,7 +215,11 @@ describe("POST /submissions", () => {
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${token}`)
-      .send({ assignmentId: assignment.id, studentPdfUrl: "x.pdf" });
+      .field("assignmentId", assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 x"), {
+        filename: "x.pdf",
+        contentType: "application/pdf",
+      });
 
     expect(res.status).toBe(403);
   });
@@ -219,7 +231,11 @@ describe("POST /submissions", () => {
     const res = await request(app)
       .post("/submissions")
       .set("Authorization", `Bearer ${studentToken}`)
-      .send({ assignmentId: other.assignment.id, studentPdfUrl: "x.pdf" });
+      .field("assignmentId", other.assignment.id)
+      .attach("file", Buffer.from("%PDF-1.4 x"), {
+        filename: "x.pdf",
+        contentType: "application/pdf",
+      });
 
     expect(res.status).toBe(403);
   });
@@ -260,7 +276,7 @@ describe("POST /submissions", () => {
     expect(res.body.error).toBe("Only PDF files are accepted");
   });
 
-  it("rejects a request with neither URL nor file with 400", async () => {
+  it("rejects a request with no file with 400", async () => {
     const { assignment, studentToken } = await makeScene();
 
     const res = await request(app)
@@ -269,24 +285,7 @@ describe("POST /submissions", () => {
       .send({ assignmentId: assignment.id });
 
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe("Provide a PDF URL or upload a file");
-  });
-
-  it("still accepts a pasted URL, and stores it verbatim", async () => {
-    const { assignment, studentToken } = await makeScene();
-
-    const res = await request(app)
-      .post("/submissions")
-      .set("Authorization", `Bearer ${studentToken}`)
-      .send({
-        assignmentId: assignment.id,
-        studentPdfUrl: "https://drive.google.com/file/d/abc",
-      });
-
-    expect(res.status).toBe(201);
-    expect(res.body.studentPdfUrl).toBe("https://drive.google.com/file/d/abc");
-    const row = await prisma.submission.findFirst();
-    expect(row?.studentPdfUrl).toBe("https://drive.google.com/file/d/abc");
+    expect(res.body.error).toBe("A PDF file is required");
   });
 });
 

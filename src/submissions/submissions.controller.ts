@@ -51,15 +51,12 @@ export const listSubmissions: RequestHandler = async (req, res) => {
 export const createSubmission: RequestHandler = async (req, res) => {
   if (!req.user) throw new AppError("Unauthorized", 401);
 
-  const { assignmentId, studentPdfUrl } = req.body as CreateSubmissionInput;
+  const { assignmentId } = req.body as CreateSubmissionInput;
 
-  // Exactly one source: pasted URL or uploaded file. Both would be
-  // ambiguous (which wins?), neither is a missing required field.
-  if (!studentPdfUrl && !req.file) {
-    throw new AppError("Provide a PDF URL or upload a file", 400);
-  }
-  if (studentPdfUrl && req.file) {
-    throw new AppError("Provide either a PDF URL or a file, not both", 400);
+  // File only. Students submit from a phone — they have a PDF, not a
+  // hosted URL.
+  if (!req.file) {
+    throw new AppError("A PDF file is required", 400);
   }
 
   const student = await prisma.user.findUnique({
@@ -90,24 +87,15 @@ export const createSubmission: RequestHandler = async (req, res) => {
     throw new AppError("You have already submitted this assignment", 409);
   }
 
-  // Upload before the DB write. If Cloudinary fails, no row is created
-  // and the student retries — a cleaner failure than a row pointing at
-  // a missing file.
-  let storedStudentPdf: string;
-  if (req.file) {
-    const uploaded = await uploadPdf(req.file.buffer, "tutordesk/submissions");
-    storedStudentPdf = uploaded.publicId;
-  } else {
-    // Pasted URL — stored verbatim, treated as external by
-    // resolveFileUrl.
-    storedStudentPdf = studentPdfUrl!;
-  }
+  // Upload before the DB write. A Cloudinary failure leaves no row and
+  // the student retries — cleaner than a row pointing at a missing file.
+  const uploaded = await uploadPdf(req.file.buffer, "tutordesk/submissions");
 
   const created = await prisma.submission.create({
     data: {
       assignmentId,
       studentId: req.user.id,
-      studentPdfUrl: storedStudentPdf,
+      studentPdfUrl: uploaded.publicId,
       status: "SUBMITTED",
       submittedAt: new Date(),
       grade: null,
@@ -141,15 +129,21 @@ export const updateSubmission: RequestHandler<{ id: string }> = async (
 
   // Discriminated union narrows body on status.
   if (body.status === "graded") {
+    // Optional corrected PDF. Undefined = leave existing untouched.
+    // A teacher fixing a typo in the grade does not have to re-upload.
+    let teacherPdfUrl: string | undefined;
+    if (req.file) {
+      const uploaded = await uploadPdf(req.file.buffer, "tutordesk/graded");
+      teacherPdfUrl = uploaded.publicId;
+    }
+
     const updated = await prisma.submission.update({
       where: { id },
       data: {
         status: "GRADED",
         grade: body.grade,
         feedback: body.feedback ?? null,
-        teacherPdfUrl: body.teacherPdfUrl ?? null,
-        // Server-forced. The client sends gradedAt today; strictObject
-        // rejects it, and this line replaces it with the true time.
+        teacherPdfUrl,
         gradedAt: new Date(),
       },
     });
@@ -158,13 +152,18 @@ export const updateSubmission: RequestHandler<{ id: string }> = async (
   }
 
   // body.status === "returned"
+  // A returned submission has no teacher PDF — the teacher is sending
+  // it back, not annotating it. Reject a file rather than silently
+  // upload and discard.
+  if (req.file) {
+    throw new AppError("Returned submissions cannot have a PDF", 400);
+  }
+
   const updated = await prisma.submission.update({
     where: { id },
     data: {
       status: "RETURNED",
       feedback: body.feedback ?? null,
-      // Returning means "not yet graded". Clear the previous attempt's
-      // grading so the resubmit starts from a clean slate.
       grade: null,
       teacherPdfUrl: null,
       gradedAt: null,

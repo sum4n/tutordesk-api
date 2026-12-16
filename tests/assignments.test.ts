@@ -222,13 +222,14 @@ describe("POST /assignments", () => {
     const res = await request(app)
       .post("/assignments")
       .set("Authorization", `Bearer ${token}`)
-      .send({
-        title: "Chapter 4",
-        description: "Do problems 1-20",
-        pdfUrl: "chapter4.pdf",
-        classId: ctx.classId,
-        subjectId: ctx.subjectId,
-        dueDate: "2026-12-01",
+      .field("title", "Chapter 4")
+      .field("description", "Do problems 1-20")
+      .field("classId", ctx.classId)
+      .field("subjectId", ctx.subjectId)
+      .field("dueDate", "2026-12-01")
+      .attach("file", Buffer.from("%PDF-1.4 chapter4"), {
+        filename: "chapter4.pdf",
+        contentType: "application/pdf",
       });
 
     expect(res.status).toBe(201);
@@ -239,6 +240,7 @@ describe("POST /assignments", () => {
       batchId: null,
     });
     expect(res.body.id).toEqual(expect.any(String));
+    expect(res.body.pdfUrl).toMatch(/^https:\/\//);
   });
 
   it("rejects a client-supplied createdAt with 400", async () => {
@@ -248,16 +250,16 @@ describe("POST /assignments", () => {
     const res = await request(app)
       .post("/assignments")
       .set("Authorization", `Bearer ${token}`)
-      .send({
-        title: "X",
-        pdfUrl: "x.pdf",
-        classId: ctx.classId,
-        subjectId: ctx.subjectId,
-        dueDate: "2026-12-01",
-        createdAt: "2020-01-01",
+      .field("title", "X")
+      .field("classId", ctx.classId)
+      .field("subjectId", ctx.subjectId)
+      .field("dueDate", "2026-12-01")
+      .field("createdAt", "2020-01-01")
+      .attach("file", Buffer.from("%PDF-1.4 x"), {
+        filename: "x.pdf",
+        contentType: "application/pdf",
       });
 
-    // createdAt is server-managed. strictObject rejects it.
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body.details)).toContain("createdAt");
   });
@@ -270,13 +272,14 @@ describe("POST /assignments", () => {
     const res = await request(app)
       .post("/assignments")
       .set("Authorization", `Bearer ${token}`)
-      .send({
-        title: "Mismatched",
-        pdfUrl: "x.pdf",
-        classId: ctxA.classId,
-        batchId: ctxB.batchId, // belongs to ctxB's class, not ctxA
-        subjectId: ctxA.subjectId,
-        dueDate: "2026-12-01",
+      .field("title", "Mismatched")
+      .field("classId", ctxA.classId)
+      .field("batchId", ctxB.batchId!)
+      .field("subjectId", ctxA.subjectId)
+      .field("dueDate", "2026-12-01")
+      .attach("file", Buffer.from("%PDF-1.4 x"), {
+        filename: "x.pdf",
+        contentType: "application/pdf",
       });
 
     expect(res.status).toBe(400);
@@ -290,12 +293,13 @@ describe("POST /assignments", () => {
     const res = await request(app)
       .post("/assignments")
       .set("Authorization", `Bearer ${token}`)
-      .send({
-        title: "X",
-        pdfUrl: "x.pdf",
-        classId: "does-not-exist",
-        subjectId: ctx.subjectId,
-        dueDate: "2026-12-01",
+      .field("title", "X")
+      .field("classId", "does-not-exist")
+      .field("subjectId", ctx.subjectId)
+      .field("dueDate", "2026-12-01")
+      .attach("file", Buffer.from("%PDF-1.4 x"), {
+        filename: "x.pdf",
+        contentType: "application/pdf",
       });
 
     expect(res.status).toBe(404);

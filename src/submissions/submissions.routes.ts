@@ -38,6 +38,7 @@ submissionRouter.patch(
   "/:id",
   authenticate,
   requireRole("TEACHER"),
+  uploadPdfFile,
   validateBody(updateSubmissionSchema),
   updateSubmission,
 );

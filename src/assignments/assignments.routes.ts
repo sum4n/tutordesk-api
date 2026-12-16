@@ -12,6 +12,7 @@ import {
   updateAssignment,
   deleteAssignment,
 } from "./assignments.controller.js";
+import { uploadPdfFile } from "../middleware/uploadPdf.js";
 
 export const assignmentRouter = Router();
 
@@ -22,6 +23,7 @@ assignmentRouter.post(
   "/",
   authenticate,
   requireRole("TEACHER"),
+  uploadPdfFile,
   validateBody(createAssignmentSchema),
   createAssignment,
 );
@@ -29,6 +31,7 @@ assignmentRouter.patch(
   "/:id",
   authenticate,
   requireRole("TEACHER"),
+  uploadPdfFile,
   validateBody(updateAssignmentSchema),
   updateAssignment,
 );

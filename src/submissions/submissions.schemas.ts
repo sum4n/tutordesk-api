@@ -1,25 +1,19 @@
 import { z } from "zod";
 
-// strictObject: the client sends status, submittedAt, grade, feedback,
-// teacherPdfUrl, gradedAt on POST. Every one of them is a 400 here.
-// The server owns all of those fields; accepting them silently would
-// let a student self-grade by opening devtools.
+// strictObject: no studentPdfUrl, no status, no grade, no gradedAt.
+// The file arrives via multer on req.file.
 export const createSubmissionSchema = z.strictObject({
   assignmentId: z.string().min(1, "Assignment is required"),
-  // Optional: the client may send this as a pasted URL, or upload a
-  // file instead. The controller enforces exactly-one-of-the-two.
-  studentPdfUrl: z.string().trim().min(1).optional(),
 });
 
-// Discriminated union on `status`. A teacher either grades or returns;
-// there is no third operation, and no field is valid in both branches.
-// strictObject rejects `gradedAt` from the client — the server sets it.
+// Discriminated union on status. teacherPdfUrl removed from the graded
+// branch — it arrives as a file. A teacher may grade without uploading
+// a corrected PDF; the file is optional.
 export const updateSubmissionSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("graded"),
     grade: z.string().trim().min(1, "Grade is required"),
     feedback: z.string().trim().nullable().optional(),
-    teacherPdfUrl: z.string().trim().nullable().optional(),
   }),
   z.strictObject({
     status: z.literal("returned"),
